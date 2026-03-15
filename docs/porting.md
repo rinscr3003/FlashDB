@@ -81,25 +81,28 @@ const struct fal_flash_dev stm32f2_onchip_flash =
 
 - `8`: Set the write granularity, the unit is bit, 0 means not effective (default value is 0), this member is a new member whose fal version is greater than 0.4.0. Each flash write granularity is not the same, it can be set by this member, the following are several common Flash write granularities:
   - nor flash: 1 bit
-  - stm32f2/f4: 8 bit
-  - stm32f1/ch32: 32 bit
+  - stm32f2/f4/ch32: 8 bit
+  - stm32f1: 32 bit
   - stm32l4: 64 bit
 
 > **Note for WCH CH32-family MCUs (CH32F103, CH32V103, CH32V203, CH32V307, etc.):**
 >
-> CH32 MCUs provide two internal-flash programming modes:
+> Some CH32 variants expose only **fast page programming** (CTLR bit 16, CR_PAGE_PG), which
+> programs an entire 256-byte page in one burst.  Standard word programming (CR_PG) is not
+> available on these devices.
 >
-> 1. **Standard word programming** (CTLR bit 0, CR_PG) – programs one 32-bit word (4 bytes) at a time.
->    This mode is **compatible with FlashDB**.  Use `write_gran = 32` and `FDB_WRITE_GRAN = 32`.
+> FlashDB manages per-sector and per-entry status bytes by writing as little as 1 byte at a time
+> to previously-erased flash.  This is bridged via a **read-modify-write** technique inside the
+> FAL driver (`fal_flash_ch32_port.c`):
 >
-> 2. **Fast page programming** (CTLR bit 16, CR_PAGE_PG) – programs a full 256-byte page in one
->    burst.  This mode is more efficient for sequential large writes (e.g., LittleFS with
->    `prog_size = 256`), but it is **NOT compatible with FlashDB**.
+> 1. The current 256-byte page is read from flash into a RAM buffer.
+> 2. The new bytes are AND-merged into the buffer.  Flash bits can only transition 1→0
+>    (programming); FlashDB never requests a 0→1 write without erasing first, so AND
+>    is semantically correct.
+> 3. The merged buffer is written back as a complete 256-byte page via fast programming.
 >
-> FlashDB manages per-sector and per-entry status bytes by writing as little as 4 bytes at a time
-> to previously-erased flash.  Fast page programming requires a complete 256-byte commit, so those
-> incremental status updates cannot be performed.  **Always use standard word programming in the
-> FAL port when FlashDB is involved**, even if another filesystem on the same MCU uses fast mode.
+> From FlashDB's perspective the flash behaves like a byte-addressable NOR device.
+> Use `write_gran = 8` in the FAL device descriptor and `FDB_WRITE_GRAN = 8` in fdb_cfg.h.
 >
 > Additionally, make sure address calculations are consistent across all flash operations.  A common
 > mistake is omitting `FLASH_BASE` in some operations (e.g., in a LittleFS `read` callback) while
