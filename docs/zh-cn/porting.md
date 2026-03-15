@@ -23,6 +23,7 @@ FlashDB 的每个数据库就是基于 FAL 提供的分区机制，每个数据�
 在定义 Flash 设备表前，需要先定义 Flash 设备。可以是片内 flash, 也可以是片外基于 SFUD 的 spi flash：
 
 - 定义片内 flash 设备可以参考 [`fal_flash_stm32f2_port.c`](https://github.com/RT-Thread-packages/fal/blob/master/samples/porting/fal_flash_stm32f2_port.c) 。
+- WCH CH32 系列 MCU（CH32F103、CH32V103、CH32V203、CH32V307 等）可参考 [`fal_flash_ch32_port.c`](../port/fal/samples/porting/fal_flash_ch32_port.c) 。
 - 定义片外 spi flash 设备可以参考 [`fal_flash_sfud_port.c`](https://github.com/RT-Thread-packages/fal/blob/master/samples/porting/fal_flash_sfud_port.c) 。
 
 定义具体的 Flash 设备对象，用户需要根据自己的 Flash 情况分别实现 `init`、 `read`、 `write`、 `erase` 这些操作函数：
@@ -80,9 +81,31 @@ const struct fal_flash_dev stm32f2_onchip_flash =
 
 - `8`   : 设置写粒度，单位 bit， 0 表示未生效（默认值为 0 ），该成员是 fal 版本大于 0.4.0 的新增成员。各个 flash 写入粒度不尽相同，可通过该成员进行设置，以下列举几种常见 Flash 写粒度：
   - nor flash: 1 bit
-  - stm32f2/f4: 8 bit
+  - stm32f2/f4/ch32: 8 bit
   - stm32f1: 32 bit
   - stm32l4: 64 bit
+
+> **WCH CH32 系列 MCU 注意事项（CH32F103、CH32V103、CH32V203、CH32V307 等）：**
+>
+> 部分 CH32 型号仅支持**快速页编程**（CTLR 寄存器 bit 16，CR_PAGE_PG），每次需提交完整的
+> 256 字节页，不支持标准字编程（CR_PG）。
+>
+> FlashDB 通过对已擦除 Flash 区域逐字节更新状态字段来实现状态迁移，这与 256 字节整页提交的
+> 要求在表面上看是矛盾的。FAL 驱动（`fal_flash_ch32_port.c`）通过**读改写（RMW）缓冲**
+> 技术解决了这一问题：
+>
+> 1. 将目标 256 字节页的当前内容从 Flash 读入 RAM 缓冲区。
+> 2. 将新数据 AND 合并到缓冲区中。Flash 位只能从 1 变为 0（编程），FlashDB 在不擦除的情况下
+>    也从不请求 0→1 写入，因此 AND 操作在语义上是正确的。
+> 3. 将合并后的缓冲区通过快速页编程整页写回 Flash。
+>
+> 从 FlashDB 的角度来看，Flash 表现为可按字节寻址的 NOR 设备。
+> 在 FAL 设备描述符中设置 `write_gran = 8`，在 fdb_cfg.h 中设置 `FDB_WRITE_GRAN = 8`。
+>
+> 另外，请务必保证所有 Flash 操作中的地址计算一致。常见错误是：在某些操作（如 LittleFS 的
+> `read` 回调）中省略了 `FLASH_BASE`，而在其他操作（如 `program` 回调）中又加上了
+> `FLASH_BASE`，导致读写地址不匹配。FAL 设备描述符中的 `addr` 字段必须填写完整的物理地址
+> （通常为 `FLASH_BASE + 偏移量`）。
 
 ### 定义 flash 设备表
 

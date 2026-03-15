@@ -23,6 +23,7 @@ The following will explain the FAL porting process in detail. For more porting d
 Before defining the Flash device table, you need to define the Flash device first. It can be on-chip flash, or off-chip SFUD-based spi flash:
 
 - Refer to [`fal_flash_stm32f2_port.c`](https://github.com/RT-Thread-packages/fal/blob/master/samples/porting/fal_flash_stm32f2_port.c) to define the on-chip flash device.
+- Refer to [`fal_flash_ch32_port.c`](../port/fal/samples/porting/fal_flash_ch32_port.c) for WCH CH32-family MCUs (CH32F103, CH32V103, CH32V203, CH32V307, etc.).
 - Refer to [`fal_flash_sfud_port.c`](https://github.com/RT-Thread-packages/fal/blob/master/samples/porting/fal_flash_sfud_port.c) to define off-chip spi flash device.
 
 To define specific Flash device objects, users need to implement the operation functions of ʻinit`, `read`, `write`, ʻerase` according to their own Flash conditions:
@@ -80,9 +81,33 @@ const struct fal_flash_dev stm32f2_onchip_flash =
 
 - `8`: Set the write granularity, the unit is bit, 0 means not effective (default value is 0), this member is a new member whose fal version is greater than 0.4.0. Each flash write granularity is not the same, it can be set by this member, the following are several common Flash write granularities:
   - nor flash: 1 bit
-  - stm32f2/f4: 8 bit
+  - stm32f2/f4/ch32: 8 bit
   - stm32f1: 32 bit
   - stm32l4: 64 bit
+
+> **Note for WCH CH32-family MCUs (CH32F103, CH32V103, CH32V203, CH32V307, etc.):**
+>
+> Some CH32 variants expose only **fast page programming** (CTLR bit 16, CR_PAGE_PG), which
+> programs an entire 256-byte page in one burst.  Standard word programming (CR_PG) is not
+> available on these devices.
+>
+> FlashDB manages per-sector and per-entry status bytes by writing as little as 1 byte at a time
+> to previously-erased flash.  This is bridged via a **read-modify-write** technique inside the
+> FAL driver (`fal_flash_ch32_port.c`):
+>
+> 1. The current 256-byte page is read from flash into a RAM buffer.
+> 2. The new bytes are AND-merged into the buffer.  Flash bits can only transition 1→0
+>    (programming); FlashDB never requests a 0→1 write without erasing first, so AND
+>    is semantically correct.
+> 3. The merged buffer is written back as a complete 256-byte page via fast programming.
+>
+> From FlashDB's perspective the flash behaves like a byte-addressable NOR device.
+> Use `write_gran = 8` in the FAL device descriptor and `FDB_WRITE_GRAN = 8` in fdb_cfg.h.
+>
+> Additionally, make sure address calculations are consistent across all flash operations.  A common
+> mistake is omitting `FLASH_BASE` in some operations (e.g., in a LittleFS `read` callback) while
+> including it in others (e.g., in the `program` callback).  The FAL `addr` field must always hold
+> the correct physical address (typically `FLASH_BASE + offset`).
 
 ### Define the flash device table
 
